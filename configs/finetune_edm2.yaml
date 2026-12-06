@@ -1,0 +1,18 @@
+# Fine-tune EDM2 (ImageNet-64 pixel model) on your images.
+#   python -m ganplay train --config configs/finetune_edm2.yaml data=datasets/mydata64.zip
+# 64px data: edm2-img64-* checkpoints. 512px data: edm2-img512-* (latent; needs ~2x memory, batch 8).
+resume: edm2-img64-xs-guide      # 125M params; edm2-img64-s-autog (280M) for higher quality
+data: null
+batch: 32
+batch_gpu: 16                    # gradient accumulation (2 x 16)
+kimg: 200
+lr: 0.001                        # MPConv weights are unit-norm -> lr is a *relative* step size
+ema_std: 0.05                    # power-function EMA (EDM2): averages ~ the last 10% of training
+dropout: 0.1                     # helps on small datasets
+transfer:
+  mode: full                     # full | cond | bias | last   (see `python -m ganplay inspect <ckpt>`)
+precision: bf16
+sample:
+  steps: 32
+  every_kimg: 10
+snapshot_every_kimg: 50

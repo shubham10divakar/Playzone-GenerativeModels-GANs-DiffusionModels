@@ -22,3 +22,15 @@
 	path = third_party/gigagan-pytorch
 	url = https://github.com/lucidrains/gigagan-pytorch.git
 	shallow = true
+[submodule "third_party/edm2"]
+	path = third_party/edm2
+	url = https://github.com/NVlabs/edm2.git
+	shallow = true
+[submodule "third_party/DiT"]
+	path = third_party/DiT
+	url = https://github.com/facebookresearch/DiT.git
+	shallow = true
+[submodule "third_party/SiT"]
+	path = third_party/SiT
+	url = https://github.com/willisma/SiT.git
+	shallow = true

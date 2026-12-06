@@ -1,11 +1,13 @@
-"""Catalog of pretrained GAN checkpoints (all URLs verified reachable on 2026-12-06).
+"""Catalog of pretrained GAN + diffusion checkpoints (all URLs verified reachable on 2026-12-06).
 
 native=True   -> loads into ganplay's pure-PyTorch models: sample / inspect / fine-tune here.
 native=False  -> only runs with the official repo (third_party/), which needs its CUDA ops.
+sample=...    -> default sampling settings (e.g. EDM2 autoguidance: guiding net + strength).
 """
 from __future__ import annotations
 
 import os
+import urllib.parse
 import urllib.request
 
 from tqdm import tqdm
@@ -15,6 +17,9 @@ _SG3 = "https://api.ngc.nvidia.com/v2/models/nvidia/research/stylegan3/versions/
 _XL = "https://s3.eu-central-1.amazonaws.com/avg-projects/stylegan_xl/models"
 _PG = "https://s3.eu-central-1.amazonaws.com/avg-projects/projected_gan/models"
 _R3 = "https://huggingface.co/brownvc"
+_EDM2 = "https://nvlabs-fi-cdn.nvidia.com/edm2/posthoc-reconstructions"
+_DIT = "https://dl.fbaipublicfiles.com/DiT/models"
+_HF = "https://huggingface.co/stabilityai"
 
 CATALOG = {
     # ---- StyleGAN2 (native) ------------------------------------------------------------
@@ -50,6 +55,52 @@ CATALOG = {
                            notes="Modern baseline, FFHQ 256."),
     "r3gan-cifar10": dict(family="r3gan", res=32, url=f"{_R3}/R3GAN-CIFAR10/resolve/main/network-snapshot-final.pkl",
                           native=True, notes="Class-conditional CIFAR-10."),
+    # ---- EDM2 diffusion (native) -------------------------------------------------------
+    # img64 = pixel-space ImageNet 64x64; img512 = SD-VAE latent ImageNet 512x512. 1000 classes.
+    # Name suffix: FID-optimal post-hoc EMA unless noted. "-guide" nets are the small guiding models.
+    "edm2-img64-xs-guide": dict(family="edm2", res=64, url=f"{_EDM2}/edm2-img64-xs-0134217-0.110.pkl", native=True,
+                                notes="125M guiding net for edm2-img64-s-autog (250 MB)."),
+    "edm2-img64-s-autog": dict(family="edm2", res=64, url=f"{_EDM2}/edm2-img64-s-1073741-0.045.pkl", native=True,
+                               sample=dict(gnet="edm2-img64-xs-guide", guidance=1.7),
+                               notes="ImageNet-64, autoguidance FID 1.01. Best small start (560 MB)."),
+    "edm2-img64-s": dict(family="edm2", res=64, url=f"{_EDM2}/edm2-img64-s-1073741-0.075.pkl", native=True,
+                         notes="ImageNet-64 S, no guidance FID 1.58 (560 MB)."),
+    "edm2-img64-m": dict(family="edm2", res=64, url=f"{_EDM2}/edm2-img64-m-2147483-0.060.pkl", native=True,
+                         notes="ImageNet-64 M, FID 1.43 (1.0 GB)."),
+    "edm2-img64-l": dict(family="edm2", res=64, url=f"{_EDM2}/edm2-img64-l-1073741-0.040.pkl", native=True,
+                         notes="ImageNet-64 L, FID 1.33."),
+    "edm2-img64-xl": dict(family="edm2", res=64, url=f"{_EDM2}/edm2-img64-xl-0671088-0.040.pkl", native=True,
+                          notes="ImageNet-64 XL, FID 1.33 (2.2 GB)."),
+    "edm2-img512-xs": dict(family="edm2", res=512, url=f"{_EDM2}/edm2-img512-xs-2147483-0.135.pkl", native=True,
+                           notes="ImageNet-512 latent XS, FID 3.53 (250 MB + VAE)."),
+    "edm2-img512-xs-guide": dict(family="edm2", res=512, url=f"{_EDM2}/edm2-img512-xs-0134217-0.125.pkl",
+                                 native=True, notes="Guiding net for edm2-img512-s-autog."),
+    "edm2-img512-s-autog": dict(family="edm2", res=512, url=f"{_EDM2}/edm2-img512-s-2147483-0.070.pkl", native=True,
+                                sample=dict(gnet="edm2-img512-xs-guide", guidance=2.1),
+                                notes="ImageNet-512 S, autoguidance FID 1.34."),
+    "edm2-img512-s": dict(family="edm2", res=512, url=f"{_EDM2}/edm2-img512-s-2147483-0.130.pkl", native=True,
+                          notes="ImageNet-512 S, FID 2.56."),
+    "edm2-img512-m": dict(family="edm2", res=512, url=f"{_EDM2}/edm2-img512-m-2147483-0.100.pkl", native=True,
+                          notes="ImageNet-512 M, FID 2.25."),
+    "edm2-img512-xxl-autog": dict(family="edm2", res=512, url=f"{_EDM2}/edm2-img512-xxl-0939524-0.075.pkl",
+                                  native=True, sample=dict(gnet="edm2-img512-m-guide", guidance=2.05),
+                                  notes="ImageNet-512 XXL (1.5B), autoguidance FID 1.25 (3 GB)."),
+    "edm2-img512-m-guide": dict(family="edm2", res=512, url=f"{_EDM2}/edm2-img512-m-0268435-0.155.pkl", native=True,
+                                notes="Guiding net for edm2-img512-xxl-autog."),
+    # ---- DiT / SiT diffusion transformers (native) -------------------------------------
+    "dit-xl-256": dict(family="dit", res=256, url=f"{_DIT}/DiT-XL-2-256x256.pt", native=True,
+                       notes="DiT-XL/2 ImageNet-256 (675M), FID 2.27 w/ CFG 1.5 (2.7 GB)."),
+    "dit-xl-512": dict(family="dit", res=512, url=f"{_DIT}/DiT-XL-2-512x512.pt", native=True,
+                       notes="DiT-XL/2 ImageNet-512, FID 3.04 (2.7 GB)."),
+    "sit-xl-256": dict(family="sit", res=256, ext=".pt",
+                       url="https://www.dl.dropboxusercontent.com/scl/fi/as9oeomcbub47de5g4be0/SiT-XL-2-256.pt"
+                           "?rlkey=uxzxmpicu46coq3msb17b9ofa&dl=0", native=True,
+                       notes="SiT-XL/2 flow-matching transformer, ImageNet-256, FID 2.06 (2.7 GB)."),
+    # ---- VAEs used by latent models -----------------------------------------------------
+    "sd-vae-ft-mse": dict(family="vae", res=0, url=f"{_HF}/sd-vae-ft-mse/resolve/main/diffusion_pytorch_model.safetensors",
+                          native=True, notes="Stable Diffusion VAE (f8, 4ch). Used by EDM2-img512, DiT, SiT."),
+    "sd-vae-ft-ema": dict(family="vae", res=0, url=f"{_HF}/sd-vae-ft-ema/resolve/main/diffusion_pytorch_model.safetensors",
+                          native=True, notes="SD VAE, EMA-finetuned variant."),
     # ---- StyleGAN3 (official repo only, for now) ---------------------------------------
     "stylegan3-t-ffhqu-256": dict(family="stylegan3", res=256, url=f"{_SG3}/stylegan3-t-ffhqu-256x256.pkl",
                                   native=False, notes="Alias-free (translation equiv.)."),
@@ -89,7 +140,16 @@ def list_models(family=None, native_only=False):
 
 
 def local_path(name: str, root: str = "checkpoints") -> str:
-    return os.path.join(root, f"{name}.pkl")
+    m = CATALOG.get(name, {})
+    ext = m.get("ext") or os.path.splitext(urllib.parse.urlparse(m.get("url", "")).path)[1] or ".pkl"
+    return os.path.join(root, f"{name}{ext}")
+
+
+def family_of(name_or_path: str):
+    """Zoo family for a zoo name or a path to a downloaded zoo file (else None)."""
+    stem = os.path.splitext(os.path.basename(name_or_path))[0]
+    m = CATALOG.get(name_or_path) or CATALOG.get(stem)
+    return m["family"] if m else None
 
 
 def download(name: str, root: str = "checkpoints") -> str:

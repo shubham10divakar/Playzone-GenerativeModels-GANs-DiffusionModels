@@ -6,6 +6,7 @@ scipy          # FID
 pillow
 pyyaml
 tqdm
+safetensors    # SD-VAE weights (diffusion)
 # optional
 tensorboard    # training curves (runs/<run>/tb)
 pytest         # tests

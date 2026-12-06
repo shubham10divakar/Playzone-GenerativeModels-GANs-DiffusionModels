@@ -1,0 +1,14 @@
+# Fine-tune SiT-XL/2 (flow matching) - same network as DiT, velocity objective.
+#   python -m ganplay train --config configs/finetune_sit.yaml data=datasets/mydata256.zip
+resume: sit-xl-256
+data: null
+batch: 16
+batch_gpu: 8
+kimg: 50
+transfer:
+  mode: bias
+precision: bf16
+sample:
+  steps: 32
+  every_kimg: 5
+snapshot_every_kimg: 25

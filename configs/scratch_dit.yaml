@@ -1,0 +1,12 @@
+# Train a small DiT (or SiT: family=sit) from scratch in SD-VAE latent space.
+#   python -m ganplay train --config configs/scratch_dit.yaml data=datasets/mydata256.zip
+family: dit                      # dit (DDPM) | sit (flow matching)
+size: S/2                        # S/2 (33M)  B/2 (130M)  L/2  XL/2
+data: null
+batch: 64
+batch_gpu: 32
+kimg: 20000
+lr: 0.0001
+sample:
+  every_kimg: 100
+snapshot_every_kimg: 500

@@ -80,3 +80,33 @@ def describe(family, G, D, depth=2, device="cpu"):
         for i, b in enumerate(D.blocks_input_to_output()):
             lines.append(f"   {i + 1:2d}. {b:28s} {_fmt(sum(p.numel() for p in D.get_submodule(b).parameters()))}")
     return "\n".join(lines)
+
+
+def describe_diffusion(m, depth=2, device="cpu"):
+    """Layer table + transfer-mode summary for a ganplay.diffusion.DiffusionModel."""
+    from .diffusion.trainer import select_trainable
+    net = m.ema.to(device).float().eval()
+    if hasattr(net, "precision"):
+        net.precision = "fp32"
+    x = torch.randn([2, m.net_channels, m.net_resolution, m.net_resolution], device=device)
+    if m.family == "edm2":
+        labels = m.labels_for(2, 0, device=device)
+        run = lambda: net(x, torch.ones([2], device=device), labels)  # noqa: E731
+    else:
+        y = torch.zeros([2], dtype=torch.long, device=device)
+        run = lambda: net(x, torch.full([2], 500.0 if m.family == "dit" else 0.5, device=device), y)  # noqa: E731
+    rows = layer_table(net, run, depth)
+    space = f"latent {m.net_channels}x{m.net_resolution}^2 (SD-VAE f8)" if m.latent else "pixel"
+    lines = [f"\n=== {m.family.upper()} denoiser  {_fmt(sum(p.numel() for p in net.parameters()))} params  "
+             f"[{space}, image {m.img_resolution}px, classes {m.num_classes}] ===",
+             f"{'module':52s} {'type':24s} {'output':22s} {'params':>9s}"]
+    for name, d, typ, shp, n in rows:
+        lines.append(f"{'  ' * (d - 1) + name:52s} {typ:24s} {shp:22s} {_fmt(n):>9s}")
+    lines.append("\n=== Transfer-learning handles (transfer.mode=...) ===")
+    import copy as _copy
+    probe = _copy.deepcopy(net)
+    for mode in ("full", "cond", "bias", "last"):
+        n_train, n_total = select_trainable(m.family, probe, mode, last_n=4)
+        lines.append(f"   {mode:5s} trains {_fmt(n_train):>8s} / {_fmt(n_total)}  ({100 * n_train / n_total:.1f}%)")
+    lines.append("   (last = last 4 transformer blocks / decoder blocks; set transfer.last_n)")
+    return "\n".join(lines)

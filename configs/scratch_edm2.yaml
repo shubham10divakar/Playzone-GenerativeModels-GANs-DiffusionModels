@@ -1,0 +1,14 @@
+# Train EDM2 from scratch (pixel space for res < 256, SD-VAE latent space for >= 256).
+#   python -m ganplay train --config configs/scratch_edm2.yaml data=datasets/mydata64.zip
+family: edm2
+size: xs                         # xxs (~30M) xs (125M) s (280M) m l xl xxl
+data: null
+batch: 64
+batch_gpu: 32
+kimg: 20000
+lr: null                         # paper ref lr (0.012 for xs) with inverse-sqrt decay + rampup
+dropout: 0.0
+ema_std: 0.05
+sample:
+  every_kimg: 100
+snapshot_every_kimg: 500

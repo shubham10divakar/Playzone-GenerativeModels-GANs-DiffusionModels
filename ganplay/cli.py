@@ -1,9 +1,9 @@
-"""`python -m ganplay <command>` - the playground's single entry point.
+"""`python -m ganplay <command>` - the playground's single entry point (GANs + diffusion models).
 
   zoo        list pretrained checkpoints        inspect    architecture / freeze handles
-  download   fetch checkpoints                  sample     grids, interpolation GIFs, truncation, style mixing
+  download   fetch checkpoints                  sample     GAN: grid/interp/trunc/mix  diffusion: grid/process/classes/guidance
   prepare    images folder -> training zip      train      train from scratch or fine-tune (YAML + overrides)
-  convert    NVIDIA/R3GAN .pkl -> native .pt    fid        FID of a checkpoint vs a dataset
+  convert    official checkpoint -> native .pt  fid        FID of a checkpoint vs a dataset
 """
 from __future__ import annotations
 
@@ -30,6 +30,33 @@ def _device(name):
     return name if (name != "cuda" or torch.cuda.is_available()) else "cpu"
 
 
+DIFFUSION = ("edm2", "dit", "sit")
+
+
+def _diffusion_path(ckpt):
+    """(resolved_path, family) if `ckpt` is a diffusion checkpoint, else (resolved_path, None)."""
+    from .diffusion import is_diffusion_checkpoint
+    from .zoo import family_of, resolve
+    fam = family_of(ckpt)
+    if fam == "vae":
+        sys.exit(f"{ckpt} is a VAE, not a generative model")
+    path = resolve(ckpt)
+    if fam in DIFFUSION:
+        return path, fam
+    if is_diffusion_checkpoint(path, fam if fam else None):
+        return path, "auto"
+    return path, None
+
+
+def _load_diffusion(path, fam, device, inference=True):
+    import torch
+    from .diffusion import load
+    hint = fam if fam in DIFFUSION else None
+    dtype = torch.bfloat16 if inference and device.startswith("cuda") and \
+        (hint in ("dit", "sit") or path.endswith(".pt")) else None
+    return load(path, device=device, family_hint=hint, with_net=not inference, dtype=dtype)
+
+
 def _set(cfg: dict, dotted: str, value):
     keys = dotted.split(".")
     d = cfg
@@ -41,10 +68,14 @@ def _set(cfg: dict, dotted: str, value):
 # ---------------------------------------------------------------------------- commands
 
 def cmd_zoo(a):
+    from .diffusion import FAMILIES as DFAM
     from .models import FAMILIES
     from .zoo import list_models, local_path
-    print("\nNative families (pure PyTorch, trainable here):")
+    print("\nNative GAN families (pure PyTorch, trainable here):")
     for name, f in FAMILIES.items():
+        print(f"  {name:10s} {f['paper']}")
+    print("Native diffusion families:")
+    for name, f in DFAM.items():
         print(f"  {name:10s} {f['paper']}")
     print(f"\n{'name':30s} {'family':14s} {'res':>5s}  native  local  notes")
     for name, m in list_models(a.family, a.native):
@@ -75,8 +106,19 @@ def cmd_train(a):
         k, v = ov.split("=", 1)
         _set(cfg, k, yaml.safe_load(v))
     if cfg.get("resume"):
-        from .zoo import resolve
-        cfg["resume"] = resolve(cfg["resume"])
+        from .zoo import family_of
+        path, fam = _diffusion_path(cfg["resume"])
+        if fam:
+            from .diffusion.trainer import train as dtrain
+            hint = fam if fam in DIFFUSION else family_of(cfg["resume"])
+            cfg["resume"] = path
+            if hint in DIFFUSION:
+                cfg.setdefault("family", hint)
+            return dtrain(cfg)
+        cfg["resume"] = path
+    elif cfg.get("family") in DIFFUSION:
+        from .diffusion.trainer import train as dtrain
+        return dtrain(cfg)
     train(cfg)
 
 
@@ -86,10 +128,47 @@ def _load(ckpt, device):
     return load(resolve(ckpt), device=device)
 
 
+def cmd_sample_diffusion(a, path, fam, dev):
+    from .diffusion import viz
+    from .zoo import CATALOG
+    m = _load_diffusion(path, fam, dev)
+    zoo_defaults = CATALOG.get(a.ckpt, {}).get("sample", {})
+    gnet_name = a.gnet or (zoo_defaults.get("gnet") if a.guidance is None else None)
+    guidance = a.guidance if a.guidance is not None else zoo_defaults.get("guidance")
+    gnet = None
+    if gnet_name and m.family == "edm2":
+        gp, gf = _diffusion_path(gnet_name)
+        gnet = _load_diffusion(gp, gf, dev)
+        print(f"autoguidance: {gnet_name} (strength {guidance})")
+    kw = dict(steps=a.num_steps, method=a.method)
+    seeds = _seeds(a.seeds)
+    stem = os.path.splitext(os.path.basename(path))[0]
+    out = a.out or f"{stem}-{a.mode}.png"
+    print(f"{m.family}: {m.img_resolution}px {'latent' if m.latent else 'pixel'}, {m.num_classes} classes")
+    if a.mode == "grid":
+        viz.grid(m, out, seeds, a.class_idx, guidance=guidance, gnet=gnet, **kw)
+    elif a.mode == "process":
+        viz.process(m, out, seeds[:4], a.class_idx, guidance=guidance, gnet=gnet, **kw)
+    elif a.mode == "classes":
+        classes = _seeds(a.classes) if a.classes else [207, 88, 279, 388, 417, 980]
+        viz.class_sweep(m, out, classes, seeds[:6], guidance=guidance, gnet=gnet, **kw)
+    elif a.mode == "guidance":
+        scales = [float(x) for x in a.scales.split(",")]
+        viz.guidance_sweep(m, out, seeds[:4], scales, a.class_idx, gnet=gnet, **kw)
+    else:
+        sys.exit(f"mode '{a.mode}' is GAN-only; diffusion modes: grid, process, classes, guidance")
+    print(f"wrote {out}")
+
+
 def cmd_sample(a):
     from . import sample
     dev = _device(a.device)
-    L = _load(a.ckpt, dev)
+    path, fam = _diffusion_path(a.ckpt)
+    if fam:
+        return cmd_sample_diffusion(a, path, fam, dev)
+    if a.mode not in ("grid", "interp", "trunc", "mix"):
+        sys.exit(f"mode '{a.mode}' is for diffusion models")
+    L = _load(path, dev)
     G = L.G_ema.eval()
     seeds = _seeds(a.seeds)
     out = a.out or f"{os.path.splitext(os.path.basename(a.ckpt))[0]}-{a.mode}.{'gif' if a.mode == 'interp' else 'png'}"
@@ -108,7 +187,21 @@ def cmd_inspect(a):
     from .explore import describe
     from .models import build, preset
     if a.ckpt:
-        L = _load(a.ckpt, "cpu")
+        path, fam = _diffusion_path(a.ckpt)
+        if fam:
+            from .explore import describe_diffusion
+            m = _load_diffusion(path, fam, "cpu")
+            print(f"checkpoint: {path}\nfamily: {m.family}\nnet_kwargs: {m.net_kwargs}")
+            src = m.extra.get("module_src")
+            if a.dump_source and src:
+                os.makedirs(a.dump_source, exist_ok=True)
+                p = os.path.join(a.dump_source, "ema_source.py")
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(src)
+                print(f"embedded source -> {p}")
+            print(describe_diffusion(m, depth=a.depth))
+            return
+        L = _load(path, "cpu")
         family, G, D = L.family, L.G_ema, L.D
         print(f"checkpoint: {L.source}\nfamily: {family}\nG_kwargs: {L.G_kwargs}")
         if a.dump_source and L.module_src:
@@ -122,6 +215,14 @@ def cmd_inspect(a):
         if not (a.family and a.res):
             sys.exit("give a checkpoint, or --family and --res")
         family = a.family
+        if family in DIFFUSION:
+            from .diffusion import new_model
+            from .diffusion import preset as dpreset
+            from .explore import describe_diffusion
+            kw, latent = dpreset(family, a.res, None if a.preset == "auto" else a.preset, num_classes=a.classes or 0)
+            print(f"family: {family}  preset: {a.preset}\nnet_kwargs: {kw}")
+            print(describe_diffusion(new_model(family, kw, latent), depth=a.depth))
+            return
         G_kwargs, D_kwargs = preset(family, a.res, a.preset)
         G, D = build(family, G_kwargs, D_kwargs)
         print(f"family: {family}  preset: {a.preset}\nG_kwargs: {G_kwargs}")
@@ -130,7 +231,14 @@ def cmd_inspect(a):
 
 def cmd_convert(a):
     from .checkpoint import load, save
-    L = _load(a.pkl, "cpu")
+    path, fam = _diffusion_path(a.pkl)
+    if fam:
+        from .diffusion import save as dsave
+        m = _load_diffusion(path, fam, "cpu", inference=False)
+        dsave(a.out, m, extra=dict(source=path))
+        print(f"{m.family} -> {a.out}")
+        return
+    L = _load(path, "cpu")
     D = L.D
     if D is None:
         from .models import build, preset
@@ -144,7 +252,16 @@ def cmd_fid(a):
     from .data import ImageDataset
     from .metrics.fid import compute_fid
     dev = _device(a.device)
-    L = _load(a.ckpt, dev)
+    path, fam = _diffusion_path(a.ckpt)
+    if fam:
+        from .metrics.fid import compute_fid_fn
+        m = _load_diffusion(path, fam, dev)
+        ds = ImageDataset(a.data, resolution=m.img_resolution, use_labels=False)
+        fid = compute_fid_fn(lambda s: m.sample(s, steps=a.num_steps, guidance=a.guidance, batch=16), ds,
+                             num_gen=a.num, max_real=a.max_real, device=dev)
+        print(f"FID ({a.num // 1000}k gen vs {min(a.max_real or 10 ** 9, len(ds.files))} real) = {fid:.2f}")
+        return
+    L = _load(path, dev)
     ds = ImageDataset(a.data, resolution=L.G_ema.img_resolution, use_labels=bool(L.G_ema.c_dim))
     fid = compute_fid(L.G_ema, L.family, ds, num_gen=a.num, max_real=a.max_real, device=dev)
     print(f"FID ({a.num // 1000}k gen vs {min(a.max_real or 10 ** 9, len(ds.files))} real) = {fid:.2f}")
@@ -182,11 +299,18 @@ def main(argv=None):
 
     s = sub.add_parser("sample", help="generate images from a checkpoint (path or zoo name)")
     s.add_argument("ckpt")
-    s.add_argument("--mode", default="grid", choices=["grid", "interp", "trunc", "mix"])
+    s.add_argument("--mode", default="grid", choices=["grid", "interp", "trunc", "mix", "process", "classes", "guidance"],
+                   help="GAN: grid/interp/trunc/mix ; diffusion: grid/process/classes/guidance")
     s.add_argument("--seeds", default="0-15")
     s.add_argument("--psi", type=float, default=1.0, help="truncation (stylegan2)")
     s.add_argument("--class-idx", type=int)
     s.add_argument("--steps", type=int, default=30, help="frames between seeds (interp)")
+    s.add_argument("--num-steps", type=int, help="diffusion sampling steps (default: edm2 32, dit 250, sit 50)")
+    s.add_argument("--guidance", type=float, help="diffusion guidance (CFG for dit/sit; autoguidance for edm2)")
+    s.add_argument("--gnet", help="edm2 guiding network (zoo name or path); zoo '-autog' models set it")
+    s.add_argument("--method", help="dit: ddpm|ddim ; sit: heun|euler")
+    s.add_argument("--classes", help="class list for --mode classes, e.g. 207,88,279")
+    s.add_argument("--scales", default="1,1.5,2,3,4,6", help="guidance values for --mode guidance")
     s.add_argument("--out")
     s.add_argument("--device", default="cuda")
     s.set_defaults(fn=cmd_sample)
@@ -195,7 +319,8 @@ def main(argv=None):
     s.add_argument("ckpt", nargs="?")
     s.add_argument("--family")
     s.add_argument("--res", type=int)
-    s.add_argument("--preset", default="auto")
+    s.add_argument("--preset", default="auto", help="GAN preset, or diffusion size: edm2 xs/s/m.. ; dit/sit S/2, XL/2..")
+    s.add_argument("--classes", type=int, default=0, help="number of classes (diffusion --family)")
     s.add_argument("--depth", type=int, default=2)
     s.add_argument("--dump-source", metavar="DIR", help="write source code embedded in an NVIDIA pickle")
     s.set_defaults(fn=cmd_inspect)
@@ -210,6 +335,8 @@ def main(argv=None):
     s.add_argument("--data", required=True)
     s.add_argument("--num", type=int, default=10000)
     s.add_argument("--max-real", type=int)
+    s.add_argument("--num-steps", type=int, help="diffusion sampling steps")
+    s.add_argument("--guidance", type=float, help="diffusion guidance")
     s.add_argument("--device", default="cuda")
     s.set_defaults(fn=cmd_fid)
 

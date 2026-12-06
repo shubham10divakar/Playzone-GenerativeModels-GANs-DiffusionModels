@@ -1,0 +1,20 @@
+# Fine-tune DiT-XL/2 (675M, ImageNet-256, SD-VAE latents) on a 12 GB GPU.
+#   python -m ganplay train --config configs/finetune_dit.yaml data=datasets/mydata256.zip
+# Full fine-tuning XL needs ~16 GB (weights + Adam + EMA); the parameter-efficient modes fit easily:
+#   bias (DiffFit-style, 0.5% params)  <  cond (adaLN + embeddings, ~35%)  <  last (last N blocks)
+resume: dit-xl-256
+data: null
+batch: 16
+batch_gpu: 8
+kimg: 50
+lr: 0.001                        # auto would pick 1e-3 for bias/cond, 1e-4 for full/last
+transfer:
+  mode: bias
+grad_checkpointing: auto         # on for L/XL
+precision: bf16
+class_dropout: 0.1               # keep CFG working when your data has labels
+sample:
+  steps: 50                      # DDPM steps for preview grids
+  guidance: null                 # default 4.0 when labelled (CFG); ignored for unlabelled data
+  every_kimg: 5
+snapshot_every_kimg: 25

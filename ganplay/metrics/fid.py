@@ -96,3 +96,23 @@ def compute_fid(G, family, dataset, num_gen=10000, max_real=None, device="cuda")
     mu_r, s_r = dataset_stats(dataset, max_items=max_real, device=device)
     mu_g, s_g = generator_stats(G, family, num_gen=num_gen, device=device, labels=dataset.labels)
     return frechet_distance(mu_r, s_r, mu_g, s_g)
+
+
+@torch.no_grad()
+def sampler_stats(gen_fn, num_gen=10000, batch=16, device="cuda"):
+    """gen_fn(list_of_seeds) -> images in [-1, 1]. Used for diffusion models (seeded, reproducible)."""
+    det = get_inception(device)
+    feats = []
+    for i in tqdm(range(0, num_gen, batch), desc="FID fake stats", leave=False):
+        img = gen_fn(list(range(i, min(i + batch, num_gen))))
+        img = (img * 127.5 + 128).clamp(0, 255).to(torch.uint8)
+        if img.shape[1] == 1:
+            img = img.repeat(1, 3, 1, 1)
+        feats.append(det(img.to(device)).cpu().numpy())
+    return _stats(np.concatenate(feats))
+
+
+def compute_fid_fn(gen_fn, dataset, num_gen=10000, max_real=None, device="cuda", batch=16):
+    mu_r, s_r = dataset_stats(dataset, max_items=max_real, device=device)
+    mu_g, s_g = sampler_stats(gen_fn, num_gen=num_gen, batch=batch, device=device)
+    return frechet_distance(mu_r, s_r, mu_g, s_g)
