@@ -1,0 +1,18 @@
+# Fine-tune the official R3GAN (NeurIPS'24 modern baseline) on your dataset.
+#   python -m ganplay prepare raw/my_images datasets/mydata-64.zip --res 64
+resume: r3gan-ffhq-64
+data: datasets/mydata-64.zip
+batch: 24                         # paper-width R3GAN + R1/R2 every step: 24 w/ bf16 fits 12 GB (~9 GB)
+amp: true                         # bf16 autocast (official R3GAN also runs its stages in bf16)
+kimg: 500
+lr_g: 0.0001                      # lower than from-scratch 2e-4 when fine-tuning
+lr_d: 0.0001
+betas: [0.0, 0.99]
+gamma: 2.0                        # paper: 2 -> 0.2 for FFHQ-64 (R1 + R2 weight)
+ema_kimg: 10
+augment:
+  mode: ada
+transfer:
+  freeze_d: 0
+sample_every_kimg: 10
+snapshot_every_kimg: 50

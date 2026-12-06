@@ -1,0 +1,29 @@
+# data, weights, outputs (large / personal) - never commit
+checkpoints/
+datasets/
+runs/
+outputs/
+*.pkl
+*.pt
+*.pth
+*.ckpt
+*.zip
+*.npz
+
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# os / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

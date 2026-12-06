@@ -1,0 +1,11 @@
+# Install PyTorch first for your CUDA version: https://pytorch.org/get-started/locally/
+torch>=2.1
+torchvision
+numpy
+scipy          # FID
+pillow
+pyyaml
+tqdm
+# optional
+tensorboard    # training curves (runs/<run>/tb)
+pytest         # tests

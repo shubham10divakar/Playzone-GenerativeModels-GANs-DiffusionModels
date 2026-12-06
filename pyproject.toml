@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ganplay"
+version = "0.1.0"
+description = "A transfer-learning playground for GANs: StyleGAN2(-ADA), R3GAN, ... in pure PyTorch"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["torch>=2.1", "numpy", "scipy", "pillow", "pyyaml", "tqdm"]
+
+[project.optional-dependencies]
+dev = ["pytest", "tensorboard"]
+
+[project.scripts]
+ganplay = "ganplay.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ganplay*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

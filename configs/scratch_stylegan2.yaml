@@ -1,0 +1,11 @@
+# Train StyleGAN2-ADA from scratch (stylegan2-ada "auto" config).
+family: stylegan2
+preset: auto                      # auto | paper256 | paper512 | stylegan2 | cifar | small
+data: datasets/mydata-256.zip
+batch: 16
+kimg: 10000
+gamma: auto
+augment:
+  mode: ada
+sample_every_kimg: 20
+snapshot_every_kimg: 200

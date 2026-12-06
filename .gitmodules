@@ -1,0 +1,24 @@
+[submodule "third_party/stylegan3"]
+	path = third_party/stylegan3
+	url = https://github.com/NVlabs/stylegan3.git
+	shallow = true
+[submodule "third_party/stylegan2-ada-pytorch"]
+	path = third_party/stylegan2-ada-pytorch
+	url = https://github.com/NVlabs/stylegan2-ada-pytorch.git
+	shallow = true
+[submodule "third_party/stylegan-xl"]
+	path = third_party/stylegan-xl
+	url = https://github.com/autonomousvision/stylegan-xl.git
+	shallow = true
+[submodule "third_party/projected-gan"]
+	path = third_party/projected-gan
+	url = https://github.com/autonomousvision/projected-gan.git
+	shallow = true
+[submodule "third_party/R3GAN"]
+	path = third_party/R3GAN
+	url = https://github.com/brownvc/R3GAN.git
+	shallow = true
+[submodule "third_party/gigagan-pytorch"]
+	path = third_party/gigagan-pytorch
+	url = https://github.com/lucidrains/gigagan-pytorch.git
+	shallow = true

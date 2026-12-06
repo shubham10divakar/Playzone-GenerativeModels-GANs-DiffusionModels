@@ -1,0 +1,15 @@
+# Train R3GAN from scratch: the most stable from-scratch option here (no tricks needed).
+family: r3gan
+preset: small                     # small (0.25x paper width) | base (paper width) | a float width multiplier
+data: datasets/mydata-64.zip
+batch: 32                         # 'small' preset; for preset=base use 24 + amp: true on 12 GB
+kimg: 5000
+lr_g: 0.0002
+lr_d: 0.0002
+betas: [0.0, 0.99]
+gamma: 1.0
+ema_kimg: 10
+augment:
+  mode: ada
+sample_every_kimg: 20
+snapshot_every_kimg: 200

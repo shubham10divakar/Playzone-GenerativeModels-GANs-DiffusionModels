@@ -1,0 +1,19 @@
+# Very small datasets (10-500 images): freeze more, augment harder, train short.
+resume: stylegan2-ffhq-256
+data: datasets/mydata-256.zip
+batch: 8
+kimg: 100
+lr_g: 0.002
+lr_d: 0.002
+gamma: 1.0
+augment:
+  mode: ada
+  policy: color,translation,cutout
+  target: 0.6
+  ada_kimg: 50                    # adapt p faster on tiny data
+transfer:
+  freeze_d: 4                     # keep the image-side half of D
+  freeze_g_mapping: true          # keep the source latent space -> preserves diversity
+  freeze_g_blocks: 0
+sample_every_kimg: 4
+snapshot_every_kimg: 20

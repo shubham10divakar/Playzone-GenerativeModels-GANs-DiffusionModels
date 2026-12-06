@@ -1,0 +1,19 @@
+# Fine-tune a pretrained StyleGAN2 on your dataset (the classic transfer-learning recipe).
+# Prepare data at the checkpoint's resolution first:
+#   python -m ganplay prepare raw/my_images datasets/mydata-256.zip --res 256
+#   python -m ganplay train --config configs/finetune_stylegan2.yaml data=datasets/mydata-256.zip
+resume: stylegan2-ffhq-256        # zoo name (auto-download) or a path to .pkl/.pt
+data: datasets/mydata-256.zip
+batch: 16                         # 12 GB GPU @256px: 16 fits; lower to 8 at 512px
+kimg: 300                         # few-shot targets often look good after 100-500 kimg
+gamma: auto                       # 0.0002*res^2/batch ; raise (x2..x10) if training gets unstable
+augment:
+  mode: ada                       # adaptive augmentation: essential for < ~5k images
+  policy: color,translation,cutout
+  target: 0.6
+transfer:
+  freeze_d: 2                     # FreezeD: keep the first N discriminator blocks fixed
+  freeze_g_mapping: false
+  freeze_g_blocks: 0
+sample_every_kimg: 10
+snapshot_every_kimg: 50
