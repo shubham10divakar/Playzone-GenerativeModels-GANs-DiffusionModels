@@ -35,6 +35,48 @@ pip install -r requirements.txt                 # install torch for your CUDA fi
 python -m pytest -q                              # fast CPU tests
 ```
 
+## Generate something right now
+
+No training needed: pretrained checkpoints download on first use (`checkpoints/`), outputs go wherever `--out` points.
+Every face below is generated; none of these people exist.
+
+```bash
+python -m ganplay sample stylegan2-ffhq-256 --psi 0.7 --seeds 100-111 --out outputs/stylegan2_faces.png
+python -m ganplay sample stylegan2-ffhq-256 --mode interp --psi 0.7 --seeds 100-104 --out outputs/walk.gif
+python -m ganplay sample stylegan2-ffhq-256 --mode mix --psi 0.7 --seeds 200-205 --out outputs/style_mixing.png
+python -m ganplay sample r3gan-ffhq-64 --seeds 0-31 --out outputs/r3gan_faces.png
+```
+
+| StyleGAN2 · FFHQ 256 (ψ = 0.7) | Latent walk | R3GAN · FFHQ 64 |
+|---|---|---|
+| ![StyleGAN2 faces](docs/images/stylegan2_faces.jpg) | ![latent walk](docs/images/stylegan2_walk.gif) | ![R3GAN faces](docs/images/r3gan_faces.jpg) |
+
+**Style mixing.** Each row keeps its coarse styles (face shape, pose); colour, lighting and skin come from the face atop each column:
+
+![style mixing](docs/images/style_mixing.jpg)
+
+**Fine-tuning in action.** Same seeds before (top) and after only **4 kimg** (~7 min on an RTX 3060) of few-shot
+fine-tuning on 300 "sketch" images (`configs/fewshot_stylegan2.yaml`). Identity and pose survive; the domain changes:
+
+![fine-tuning FFHQ to sketches](docs/images/finetune_sketch.jpg)
+
+Knobs:
+* `--seeds 0-15` or `--seeds 3,7,42`: the same seed always gives the same image; change seeds to get new ones.
+* `--psi`: truncation (StyleGAN2). `1.0` is the most varied; `0.5` gives cleaner, more "average" results.
+* `--mode grid | interp | trunc | mix`: image grid, morphing GIF, ψ sweep, style-mixing table.
+* `--class-idx N`: pick the class for conditional models (e.g. `stylegan2-cifar10-32`, 0–9).
+
+Other subjects, one command away (each auto-downloads ~300–350 MB):
+
+| Zoo name | Generates |
+|---|---|
+| `stylegan2-afhqcat-512` · `stylegan2-afhqdog-512` · `stylegan2-afhqwild-512` | cat / dog / wild-animal faces |
+| `stylegan2-metfaces-1024` | faces in the style of museum paintings |
+| `stylegan2-lsundog-256` | whole dogs in varied scenes |
+| `stylegan2-celebahq-256` · `stylegan2-ffhq-512` · `stylegan2-ffhq-1024` | more faces, higher resolution |
+| `stylegan2-cifar10-32` · `r3gan-cifar10` | tiny images of 10 classes (`--class-idx 0..9`) |
+| `r3gan-ffhq-256` | R3GAN faces at 256 |
+
 ## Quick tour
 
 ```bash
