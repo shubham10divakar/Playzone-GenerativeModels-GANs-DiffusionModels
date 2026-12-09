@@ -83,7 +83,8 @@ def generator_stats(G, family, num_gen=10000, batch=32, device="cuda", labels=No
             c = torch.from_numpy(labels[np.random.randint(len(labels), size=b)]).to(device)
         else:
             c = torch.zeros([b, G.c_dim], device=device)
-        kw = dict(truncation_psi=truncation_psi, noise_mode="random") if family == "stylegan2" else {}
+        kw = dict(truncation_psi=truncation_psi, noise_mode="random") if family == "stylegan2" else \
+            dict(truncation_psi=truncation_psi) if family == "gat" else {}
         img = G(z, c, **kw)
         img = (img * 127.5 + 128).clamp(0, 255).to(torch.uint8)
         if img.shape[1] == 1:

@@ -11,7 +11,12 @@ from dataclasses import dataclass, field
 
 import torch
 
+import argparse
+
 from . import legacy
+
+# official GAT checkpoints pickle their argparse Namespace next to the weights; it is plain data
+torch.serialization.add_safe_globals([argparse.Namespace])
 from .models import FAMILIES, build
 
 
@@ -130,7 +135,15 @@ def load(path, device="cpu") -> Loaded:
     """Load any supported checkpoint (native .pt or NVIDIA/R3GAN .pkl) into ganplay modules."""
     if path.endswith(".pkl"):
         return _load_pkl(path, device)
-    ckpt = torch.load(path, map_location="cpu", weights_only=True)
+    try:
+        ckpt = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+    except RuntimeError:  # legacy (non-zip) torch files can't be memory-mapped
+        ckpt = torch.load(path, map_location="cpu", weights_only=True)
+    from .models import gat
+    if gat.is_official(ckpt):  # official GAT checkpoint (generator / discriminator / ema)
+        G_kw, D_kw, G, D, G_ema = gat.load_official(ckpt)
+        return Loaded("gat", G_kw, D_kw, G.to(device), None if D is None else D.to(device), G_ema.to(device),
+                      cur_nimg=0, source=path)
     family = ckpt["family"]
     G, D = build(family, ckpt["G_kwargs"], ckpt["D_kwargs"])
     G_ema, _ = build(family, ckpt["G_kwargs"], ckpt["D_kwargs"])

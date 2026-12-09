@@ -15,6 +15,7 @@ git submodule update --init --depth 1 third_party/stylegan3   # just one
 | `projected-gan/` | Projected GANs Converge Faster (NeurIPS'21) | Pretrained-feature discriminators, FastGAN G | ⏳ roadmap |
 | `R3GAN/` | The GAN is dead; long live the GAN! (NeurIPS'24) | Modern minimal baseline | ✅ (weight-compatible) |
 | `gigagan-pytorch/` | GigaGAN (CVPR'23), unofficial (lucidrains) | Large-scale text-to-image / upsampler GAN | ⏳ roadmap |
+| `GAT/` | Scalable GANs with Transformers (ICML'26) | SOTA one-step transformer GAN, MNG, approx. R1/R2 | ✅ (bit-identical) |
 | `edm2/` | Analyzing and Improving the Training Dynamics of Diffusion Models (CVPR'24) | MP-UNet, power-function / post-hoc EMA, autoguidance | ✅ (weight-compatible) |
 | `DiT/` | Scalable Diffusion Models with Transformers (ICCV'23) | Latent diffusion transformer, adaLN-Zero | ✅ (weight-compatible) |
 | `SiT/` | Scalable Interpolant Transformers (ECCV'24) | Flow-matching / interpolant training of the DiT network | ✅ (weight-compatible) |

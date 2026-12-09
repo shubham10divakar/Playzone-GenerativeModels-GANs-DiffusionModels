@@ -36,19 +36,27 @@ def _resize(img: Image.Image, res: int, mode: str) -> Image.Image:
 
 
 def prepare(src: str, dest: str, resolution: int, mode: str = "center-crop", labels: str = "none",
-            max_images: int | None = None, channels: int = 3, workers: int = 8):
-    files = sorted(os.path.join(root, f) for root, _, fs in os.walk(src) for f in fs
-                   if os.path.splitext(f)[1].lower() in IMG_EXT)
+            max_images: int | None = None, channels: int = 3, workers: int = 8, split_file: str | None = None,
+            split: str = "train"):
+    class_names = None
+    if split_file:  # only the images of one split (see ganplay/data/split.py)
+        from .split import load_split
+        rel, class_names = load_split(split_file, split)
+        files = [os.path.join(src, r) for r in rel]
+        if labels != "subdirs":
+            class_names = None
+    else:
+        files = sorted(os.path.join(root, f) for root, _, fs in os.walk(src) for f in fs
+                       if os.path.splitext(f)[1].lower() in IMG_EXT)
     if not files:
         raise ValueError(f"No images in {src}")
     if max_images:
         files = files[:max_images]
 
-    class_names = None
-    if labels == "subdirs":
+    if labels == "subdirs" and class_names is None:
         class_names = sorted({os.path.relpath(f, src).replace("\\", "/").split("/")[0] for f in files})
-        if len(class_names) < 2:
-            raise ValueError("--labels subdirs needs images grouped into >=2 sub-folders")
+    if labels == "subdirs" and len(class_names) < 2:
+        raise ValueError("--labels subdirs needs images grouped into >=2 sub-folders")
 
     def load(path):
         try:
@@ -78,6 +86,8 @@ def prepare(src: str, dest: str, resolution: int, mode: str = "center-crop", lab
         meta = {"labels": out_labels or None}
         if class_names:
             meta["class_names"] = class_names
+        if split_file:
+            meta["split"] = dict(file=os.path.abspath(split_file), name=split)
         zf.writestr("dataset.json", json.dumps(meta))
     print(f"wrote {idx} images @ {resolution}px -> {dest}" + (f" ({len(class_names)} classes)" if class_names else ""))
     return dest

@@ -11,6 +11,8 @@ from .utils import make_grid, save_grid, to_uint8
 def _gen(G, family, z, c, psi=1.0, noise_mode="const"):
     if family == "stylegan2":
         return G(z, c, truncation_psi=psi, noise_mode=noise_mode)
+    if family == "gat":
+        return G(z, c, truncation_psi=psi)
     return G(z, c)
 
 

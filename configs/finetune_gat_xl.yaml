@@ -1,0 +1,18 @@
+# Fine-tune the official GAT-XL/2 (ImageNet-256) on your classes. EXPERIMENTAL on a 12 GB GPU:
+# G+D are ~1.35B params, so this trains only the modulation path of G (class embedding, mapping, adaLN,
+# MNG output heads) + the output half of D, with gradient checkpointing. The 1000 ImageNet class embeddings
+# are replaced by your dataset's classes (initialised at the ImageNet mean).
+#   python -m ganplay download gat-xl-2-256          # 15.3 GB (G + D + EMA + optimizer state)
+#   python -m ganplay train --config configs/finetune_gat_xl.yaml
+resume: gat-xl-2-256
+data: datasets/plantvillage-train-256-sdvae.npy
+batch: 8
+kimg: 100
+lr: 1.0e-4                        # x 768/1152
+grad_checkpointing: true
+transfer:
+  train_g: mod                    # all | mod
+  freeze_d: 15                    # x_embedder + first 14 of 28 D blocks
+  freeze_g_blocks: 0
+sample_every_kimg: 2
+snapshot_every_kimg: 10

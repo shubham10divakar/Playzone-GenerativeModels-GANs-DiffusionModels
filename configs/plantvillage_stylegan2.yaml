@@ -1,0 +1,29 @@
+# PlantVillage (38 classes): class-conditional StyleGAN2-ADA fine-tuned from an unconditional pretrained model.
+#   python -m ganplay split   <PlantVillage>/color splits/plantvillage.json --ratios 0.8,0.1,0.1
+#   python -m ganplay prepare <PlantVillage>/color datasets/plantvillage-train-256.zip --res 256 \
+#          --labels subdirs --split-file splits/plantvillage.json --split train
+#   python -m ganplay train --config configs/plantvillage_stylegan2.yaml
+# The FFHQ checkpoint is unconditional; with `conditional: true` the trainer adds a class embedding to the
+# mapping network (pretrained z-weights kept, class columns start at 0) and a projection head to D, so step 0
+# reproduces the source model and every pretrained weight is reused.
+name: sg2-plantvillage-cond
+resume: stylegan2-ffhq-256        # or stylegan2-lsundog-256 (more diverse source)
+data: datasets/plantvillage-train-256.zip
+conditional: true
+mirror: true
+batch: 16                         # 12 GB @256px; drop to 8 if another process holds VRAM
+kimg: 1000
+gamma: auto                       # 0.0002 * 256^2 / batch
+augment:
+  mode: ada                       # protects the small classes (Potato healthy: 122 train images)
+  policy: color,translation,cutout
+  target: 0.6
+transfer:
+  freeze_d: 2                     # FreezeD: keep the two highest-res D blocks fixed early on
+  freeze_g_mapping: false         # the mapping network must learn the class embedding
+  freeze_g_blocks: 0
+sample_every_kimg: 20
+snapshot_every_kimg: 100
+fid:
+  every_kimg: 200
+  num_gen: 5000

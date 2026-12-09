@@ -34,3 +34,6 @@
 	path = third_party/SiT
 	url = https://github.com/willisma/SiT.git
 	shallow = true
+[submodule "third_party/GAT"]
+	path = third_party/GAT
+	url = https://github.com/hse1032/GAT.git

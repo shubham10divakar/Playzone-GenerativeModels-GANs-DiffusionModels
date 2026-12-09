@@ -211,12 +211,17 @@ def is_diffusion_checkpoint(path: str, family_hint: str | None = None) -> bool:
     if family_hint is not None:
         return False
     name = os.path.basename(path).lower()
+    if name.startswith("gat"):
+        return False
     if any(k in name for k in ("edm2", "dit-", "sit-")):
         return True
     if path.endswith(".pt"):
         try:
             ck = torch.load(path, map_location="meta", weights_only=True, mmap=True)
         except Exception:
+            return False
+        from ..models.gat import is_official as is_gat
+        if not isinstance(ck, dict) or ck.get("family") == "gat" or is_gat(ck):
             return False
         return isinstance(ck, dict) and (ck.get("kind") == "diffusion" or "x_embedder.proj.weight" in ck
                                          or "x_embedder.proj.weight" in (ck.get("ema") or {}))

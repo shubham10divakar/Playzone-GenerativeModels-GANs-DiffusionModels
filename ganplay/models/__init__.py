@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from . import r3gan, stylegan2
+from . import gat, r3gan, stylegan2
 
 FAMILIES = {
     "stylegan2": dict(
@@ -23,6 +23,14 @@ FAMILIES = {
         presets=["base (width_mult=0.75)", "small (width_mult=0.25)"],
         notes="Modern minimalist baseline: grouped-conv ResNet, no normalization, RpGAN + R1 + R2 loss. "
               "Very stable from scratch.",
+    ),
+    "gat": dict(
+        module=gat,
+        loss="gat",
+        paper="Scalable GANs with Transformers - GAT (ICML 2026)",
+        presets=["S/2", "B/2", "L/2", "XL/2", "(patch /4, /8 too)"],
+        notes="Pure-ViT G and D in SD-VAE latent space, multi-level noise-perturbed guidance (MNG), "
+              "RpGAN + approximated R1/R2. SOTA one-step GAN with public code (ImageNet-256 FID 2.18).",
     ),
 }
 
@@ -43,4 +51,6 @@ def preset(family: str, resolution: int, name: str = "auto", c_dim: int = 0):
         if width is None:
             width = float(name)
         return r3gan.preset(resolution, width_mult=width, c_dim=c_dim)
+    if family == "gat":
+        return gat.preset(resolution, "S/2" if name == "auto" else name, c_dim=c_dim)
     raise KeyError(f"Unknown family '{family}'. Available: {list(FAMILIES)}")

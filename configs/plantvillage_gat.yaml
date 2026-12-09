@@ -1,0 +1,24 @@
+# PlantVillage (38 classes): GAT-S/2 (29M G) in SD-VAE latent space.
+#   python -m ganplay encode datasets/plantvillage-train-256.zip datasets/plantvillage-train-256-sdvae.npy
+#   python -m ganplay train --config configs/plantvillage_gat.yaml
+# Only GAT-XL/2 ImageNet weights are released (15 GB, see configs/finetune_gat_xl.yaml); S/B are trained here.
+name: gat-s2-plantvillage
+family: gat
+size: S/2                         # S/2 | B/2 | L/2 | XL/2  (patch /4, /8 are cheaper, a bit worse)
+data: datasets/plantvillage-train-256-sdvae.npy
+batch: 32                         # official: 512 on 4-8 GPUs
+kimg: 3000
+lr: 2.0e-4                        # x 768/hidden -> 4e-4 for S (width-aware lr scaling)
+ema_decay: 0.999
+r1_gamma: 0.1
+r2_gamma: 0.1
+gp: approx                        # finite-difference R1/R2 (official)
+mng: true
+amp: true                         # bf16
+sample_psi: 0.7                   # 1 = no truncation
+sample_every_kimg: 20
+snapshot_every_kimg: 100
+fid:
+  every_kimg: 250
+  num_gen: 5000
+  data: datasets/plantvillage-train-256.zip

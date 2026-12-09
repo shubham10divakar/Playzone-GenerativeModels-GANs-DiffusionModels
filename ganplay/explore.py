@@ -58,6 +58,8 @@ def describe(family, G, D, depth=2, device="cpu"):
     if G.c_dim:
         c[:, 0] = 1
     lines = []
+    if family == "gat":  # latent-space G (SD-VAE 4ch grid) and an MNG-stack D
+        c = torch.zeros([2], dtype=torch.long, device=device)
     g_rows = layer_table(G, lambda: G(z, c), depth)
     lines.append(f"\n=== Generator ({family})  {_fmt(sum(p.numel() for p in G.parameters()))} params ===")
     lines.append(f"{'module':52s} {'type':24s} {'output':22s} {'params':>9s}")
@@ -65,6 +67,8 @@ def describe(family, G, D, depth=2, device="cpu"):
         lines.append(f"{'  ' * (d - 1) + name:52s} {typ:24s} {shp:22s} {_fmt(n):>9s}")
     if D is not None:
         img = torch.zeros([2, G.img_channels, G.img_resolution, G.img_resolution], device=device)
+        if family == "gat":
+            img = torch.zeros([D.num_scales, 2, D.in_channels, D.input_size, D.input_size], device=device)
         d_rows = layer_table(D, lambda: D(img, c), depth)
         lines.append(f"\n=== Discriminator  {_fmt(sum(p.numel() for p in D.parameters()))} params ===")
         lines.append(f"{'module':52s} {'type':24s} {'output':22s} {'params':>9s}")

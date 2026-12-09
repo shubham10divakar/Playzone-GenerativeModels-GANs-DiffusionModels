@@ -3,6 +3,7 @@
   zoo        list pretrained checkpoints        inspect    architecture / freeze handles
   download   fetch checkpoints                  sample     GAN: grid/interp/trunc/mix  diffusion: grid/process/classes/guidance
   prepare    images folder -> training zip      train      train from scratch or fine-tune (YAML + overrides)
+  split      stratified train/val/test JSON     encode     image zip -> SD-VAE latents (for GAT)
   convert    official checkpoint -> native .pt  fid        FID of a checkpoint vs a dataset
 """
 from __future__ import annotations
@@ -91,7 +92,36 @@ def cmd_download(a):
 
 def cmd_prepare(a):
     from .data.prepare import prepare
-    prepare(a.src, a.dest, a.res, mode=a.mode, labels=a.labels, max_images=a.max_images, channels=a.channels)
+    prepare(a.src, a.dest, a.res, mode=a.mode, labels=a.labels, max_images=a.max_images, channels=a.channels,
+            split_file=a.split_file, split=a.split)
+
+
+def cmd_encode(a):
+    from .data.latents import encode_dataset
+    encode_dataset(a.src, a.dest, vae=a.vae, resolution=a.res, xflip=not a.no_xflip, batch=a.batch,
+                   device=_device(a.device))
+
+
+def cmd_split(a):
+    from .data.split import make_split
+    ratios = [float(x) for x in a.ratios.split(",")]
+    names = a.names.split(",")
+    make_split(a.src, a.dest, ratios=ratios, names=names, seed=a.seed)
+
+
+def _is_gat(path_or_name) -> bool:
+    from .zoo import family_of
+    if family_of(path_or_name) == "gat":
+        return True
+    if isinstance(path_or_name, str) and path_or_name.endswith(".pt") and os.path.exists(path_or_name):
+        import torch
+        from .models.gat import is_official
+        try:
+            ck = torch.load(path_or_name, map_location="meta", weights_only=True, mmap=True)
+        except Exception:
+            return False
+        return isinstance(ck, dict) and (ck.get("family") == "gat" or is_official(ck))
+    return False
 
 
 def cmd_train(a):
@@ -105,6 +135,12 @@ def cmd_train(a):
             sys.exit(f"override must look like key=value, got '{ov}'")
         k, v = ov.split("=", 1)
         _set(cfg, k, yaml.safe_load(v))
+    if cfg.get("family") == "gat" or (cfg.get("resume") and _is_gat(cfg["resume"])):
+        from .training.gat_trainer import train as gtrain
+        if cfg.get("resume"):
+            from .zoo import resolve
+            cfg["resume"] = resolve(cfg["resume"])
+        return gtrain(cfg)
     if cfg.get("resume"):
         from .zoo import family_of
         path, fam = _diffusion_path(cfg["resume"])
@@ -126,6 +162,21 @@ def _load(ckpt, device):
     from .checkpoint import load
     from .zoo import resolve
     return load(resolve(ckpt), device=device)
+
+
+def _pixel_G(L, device):
+    """Generator that outputs pixels: GAT decodes its latents with the SD-VAE."""
+    if L.family != "gat":
+        return L.G_ema.eval()
+    import torch
+    from .diffusion.vae import LatentCodec, load_vae
+    from .models.gat import PixelGenerator
+    from .zoo import resolve
+    vae = (L.config or {}).get("vae", "sd-vae-ft-mse")
+    dt = torch.float16 if str(device).startswith("cuda") else torch.float32
+    codec = LatentCodec(load_vae(resolve(vae), device=device, dtype=dt), style="sd")
+    G = L.G_ema.eval()
+    return PixelGenerator(G, codec, dtype=torch.bfloat16 if str(device).startswith("cuda") else None)
 
 
 def cmd_sample_diffusion(a, path, fam, dev):
@@ -169,7 +220,7 @@ def cmd_sample(a):
     if a.mode not in ("grid", "interp", "trunc", "mix"):
         sys.exit(f"mode '{a.mode}' is for diffusion models")
     L = _load(path, dev)
-    G = L.G_ema.eval()
+    G = _pixel_G(L, dev)
     seeds = _seeds(a.seeds)
     out = a.out or f"{os.path.splitext(os.path.basename(a.ckpt))[0]}-{a.mode}.{'gif' if a.mode == 'interp' else 'png'}"
     if a.mode == "grid":
@@ -263,7 +314,7 @@ def cmd_fid(a):
         return
     L = _load(path, dev)
     ds = ImageDataset(a.data, resolution=L.G_ema.img_resolution, use_labels=bool(L.G_ema.c_dim))
-    fid = compute_fid(L.G_ema, L.family, ds, num_gen=a.num, max_real=a.max_real, device=dev)
+    fid = compute_fid(_pixel_G(L, dev), L.family, ds, num_gen=a.num, max_real=a.max_real, device=dev)
     print(f"FID ({a.num // 1000}k gen vs {min(a.max_real or 10 ** 9, len(ds.files))} real) = {fid:.2f}")
 
 
@@ -290,7 +341,27 @@ def main(argv=None):
     s.add_argument("--labels", default="none", choices=["none", "subdirs"])
     s.add_argument("--max-images", type=int)
     s.add_argument("--channels", type=int, default=3, choices=[1, 3])
+    s.add_argument("--split-file", help="JSON from `ganplay split`: only pack the images of --split")
+    s.add_argument("--split", default="train")
     s.set_defaults(fn=cmd_prepare)
+
+    s = sub.add_parser("split", help="stratified train/val/test split of a class-per-folder dataset (JSON)")
+    s.add_argument("src")
+    s.add_argument("dest")
+    s.add_argument("--ratios", default="0.8,0.1,0.1")
+    s.add_argument("--names", default="train,val,test")
+    s.add_argument("--seed", type=int, default=0)
+    s.set_defaults(fn=cmd_split)
+
+    s = sub.add_parser("encode", help="image zip/folder -> SD-VAE latents .npy (training data for GAT)")
+    s.add_argument("src")
+    s.add_argument("dest")
+    s.add_argument("--vae", default="sd-vae-ft-mse")
+    s.add_argument("--res", type=int, help="resize to this resolution first (default: dataset resolution)")
+    s.add_argument("--no-xflip", action="store_true", help="don't also store mirrored copies")
+    s.add_argument("--batch", type=int, default=32)
+    s.add_argument("--device", default="cuda")
+    s.set_defaults(fn=cmd_encode)
 
     s = sub.add_parser("train", help="train / fine-tune: train --config cfg.yaml key=value ...")
     s.add_argument("--config")

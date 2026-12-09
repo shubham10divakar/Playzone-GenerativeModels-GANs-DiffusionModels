@@ -24,7 +24,7 @@ from ..data.augment import Augment
 from ..models import build, preset
 from ..utils import count_params, next_run_dir, save_grid, set_seed
 from .losses import build_loss
-from .transfer import apply_freezing
+from .transfer import apply_freezing, make_conditional
 
 DEFAULTS = dict(
     name=None,
@@ -34,6 +34,7 @@ DEFAULTS = dict(
     data=None,                   # folder or .zip (see `ganplay prepare`)
     resolution=None,             # default: dataset resolution (or checkpoint resolution when resuming)
     use_labels=True,
+    conditional=True,            # dataset has labels + unconditional checkpoint -> add class conditioning
     mirror=True,                 # x-flip dataset augmentation
     max_images=None,
     batch=16,
@@ -108,6 +109,15 @@ class Trainer:
                 print(f"  NOTE: resolution {cfg['resolution']} != checkpoint {res}; using {res}")
             self.dataset = ImageDataset(cfg["data"], resolution=res, use_labels=cfg["use_labels"],
                                         xflip=cfg["mirror"], max_size=cfg["max_images"])
+            src_c = self.G_kwargs.get("c_dim", 0)
+            if self.dataset.c_dim and src_c == 0 and cfg["conditional"] and self.family == "stylegan2":
+                # unconditional source -> class-conditional target (keeps every pretrained weight)
+                self.G, self.D, G_kw, self.D_kwargs, _ = make_conditional(
+                    self.family, self.G, self.D, self.G_kwargs, self.D_kwargs, self.dataset.c_dim)
+                self.G_ema, _, _, _, _ = make_conditional(self.family, self.G_ema, self.D, self.G_kwargs,
+                                                          self.D_kwargs, self.dataset.c_dim, verbose=False)
+                self.G_ema.mapping.embed.load_state_dict(self.G.mapping.embed.state_dict())  # same fresh init
+                self.G_kwargs = G_kw
         else:
             self.family = cfg["family"]
             self.dataset = ImageDataset(cfg["data"], resolution=cfg["resolution"], use_labels=cfg["use_labels"],

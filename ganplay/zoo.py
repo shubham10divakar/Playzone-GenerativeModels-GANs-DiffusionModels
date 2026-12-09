@@ -55,6 +55,11 @@ CATALOG = {
                            notes="Modern baseline, FFHQ 256."),
     "r3gan-cifar10": dict(family="r3gan", res=32, url=f"{_R3}/R3GAN-CIFAR10/resolve/main/network-snapshot-final.pkl",
                           native=True, notes="Class-conditional CIFAR-10."),
+    # ---- GAT: Generative Adversarial Transformers (native) -------------------------------
+    "gat-xl-2-256": dict(family="gat", res=256, ext=".pt",
+                         url="https://drive.usercontent.google.com/download?id=1eMDfFlhFB_doTIJuLLZ9qpS1NknD0Ss2"
+                             "&export=download&confirm=t", native=True,
+                         notes="GAT-XL/2 ImageNet-256 (G+D+EMA+optim, 15.3 GB). One-step FID 2.18 (official)."),
     # ---- EDM2 diffusion (native) -------------------------------------------------------
     # img64 = pixel-space ImageNet 64x64; img512 = SD-VAE latent ImageNet 512x512. 1000 classes.
     # Name suffix: FID-optimal post-hoc EMA unless noted. "-guide" nets are the small guiding models.
