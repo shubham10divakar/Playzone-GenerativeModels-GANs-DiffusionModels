@@ -31,6 +31,7 @@ class Loaded:
     cur_nimg: int = 0
     config: dict = field(default_factory=dict)
     source: str = ""
+    extra: dict = field(default_factory=dict)  # trainer state (optimizers, ADA p, ...) in native .pt
     module_src: dict = field(default_factory=dict)  # embedded source code (NVIDIA pickles only)
 
 
@@ -151,4 +152,5 @@ def load(path, device="cpu") -> Loaded:
     D.load_state_dict(ckpt["D"])
     G_ema.load_state_dict(ckpt["G_ema"])
     return Loaded(family, ckpt["G_kwargs"], ckpt["D_kwargs"], G.to(device), D.to(device), G_ema.to(device),
-                  cur_nimg=ckpt.get("cur_nimg", 0), config=ckpt.get("config", {}), source=path)
+                  cur_nimg=ckpt.get("cur_nimg", 0), config=ckpt.get("config", {}), source=path,
+                  extra=ckpt.get("extra", {}))

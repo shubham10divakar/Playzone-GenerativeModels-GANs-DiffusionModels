@@ -22,6 +22,7 @@ from .. import checkpoint
 from ..data.latents import LatentDataset, sample_posterior
 from ..models import gat
 from ..utils import count_params, next_run_dir, save_grid, set_seed
+from .runlog import ConsoleLog, EarlyCapture, run_dir_of
 from .gat_loss import GATLoss
 
 DEFAULTS = dict(
@@ -30,6 +31,7 @@ DEFAULTS = dict(
     size="S/2",                  # GAT-S/2 (29M G). B/2, L/2, XL/2 ; patch 2 | 4 | 8
     d_size=None,                 # discriminator size (default: same as G)
     resume=None,                 # native .pt or official gat-*.pt to fine-tune from
+    resume_state=True,           # resuming a ganplay run checkpoint: also restore kimg counter + optimizers
     data=None,                   # latents .npy from `ganplay encode`
     use_labels=True,
     max_images=None,
@@ -61,6 +63,7 @@ DEFAULTS = dict(
     sample_psi=0.7,              # ganplay convention: 1 = no truncation (official psi = 1 - this)
     log_every_kimg=1,
     sample_every_kimg=20,
+    latest_every_kimg=10,        # refresh checkpoints/latest.pt this often (cheap insurance for resume)
     snapshot_every_kimg=100,
     keep_snapshots=3,
     grid_size=32,
@@ -112,6 +115,13 @@ def apply_gat_freezing(G, D, freeze_d=0, freeze_g_blocks=0, train_g="all", verbo
 
 class GATTrainer:
     def __init__(self, cfg: dict):
+        self._early = EarlyCapture()
+        try:
+            self._init(cfg)
+        finally:
+            self._preamble = self._early.stop()
+
+    def _init(self, cfg: dict):
         self.cfg = cfg = merge(DEFAULTS, cfg)
         if not cfg["data"]:
             raise ValueError("config needs `data:` (latents .npy from `python -m ganplay encode`)")
@@ -124,9 +134,15 @@ class GATTrainer:
         res = self.dataset.resolution
 
         self.cur_nimg = 0
+        self._resume_extra = {}
+        self._resume_run_dir = None
         if cfg["resume"]:
             print(f"Loading {cfg['resume']} ...")
             L = load_gat(cfg["resume"])
+            if cfg["resume_state"] and (L.extra.get("opt_G") is not None or run_dir_of(cfg["resume"])):
+                self._resume_extra = L.extra
+                self.cur_nimg = L.cur_nimg
+                self._resume_run_dir = run_dir_of(cfg["resume"])
             self.G_kwargs, self.D_kwargs, self.G, self.D, self.G_ema = L.G_kwargs, L.D_kwargs, L.G, L.D, L.G_ema
             if self.D is None:
                 print("  checkpoint has no D -> fresh discriminator")
@@ -161,6 +177,15 @@ class GATTrainer:
         opt = lambda m, lr: torch.optim.AdamW([p for p in m.parameters() if p.requires_grad], lr=lr,  # noqa: E731
                                               betas=tuple(cfg["betas"]), weight_decay=cfg["weight_decay"], eps=1e-8)
         self.opt_G, self.opt_D = opt(self.G, self.lr_g), opt(self.D, self.lr_d)
+        if self._resume_extra:
+            try:
+                if "opt_G" not in self._resume_extra:
+                    raise KeyError("checkpoint predates optimizer saving")
+                self.opt_G.load_state_dict(self._resume_extra["opt_G"])
+                self.opt_D.load_state_dict(self._resume_extra["opt_D"])
+            except (ValueError, KeyError) as e:
+                print(f"  optimizer state not restored ({e}); fresh AdamW moments")
+            print(f"  resumed run state: {self.cur_nimg / 1000:.1f} kimg")
         self.loss = GATLoss(self.G, self.D, r1_gamma=cfg["r1_gamma"], r2_gamma=cfg["r2_gamma"], gp=cfg["gp"],
                             gp_std=cfg["gp_std"], policy=cfg["augment"]["policy"], aug_prob=cfg["augment"]["prob"],
                             mng=cfg["mng"], min_info=cfg["min_info"])
@@ -205,14 +230,17 @@ class GATTrainer:
             return torch.autocast("cuda", dtype=torch.bfloat16)
         return torch.autocast("cpu", enabled=False)
 
-    def _snapshot(self):
+    def _snapshot(self, latest_only=False):
         ck = os.path.join(self.run_dir, "checkpoints")
         args = (self.G, self.D, self.G_ema, self.G_kwargs, self.D_kwargs)
         kw = dict(cur_nimg=self.cur_nimg, config=self.cfg,
-                  extra=dict(class_names=self.dataset.class_names, vae=self.cfg["vae"]))
+                  extra=dict(class_names=self.dataset.class_names, vae=self.cfg["vae"],
+                             opt_G=self.opt_G.state_dict(), opt_D=self.opt_D.state_dict()))
         path = os.path.join(ck, f"snapshot-{self.cur_nimg // 1000:06d}.pt")
-        checkpoint.save(path, "gat", *args, **kw)
         checkpoint.save(os.path.join(ck, "latest.pt"), "gat", *args, **kw)
+        if latest_only:
+            return os.path.join(ck, "latest.pt")
+        checkpoint.save(path, "gat", *args, **kw)
         snaps = sorted(glob.glob(os.path.join(ck, "snapshot-*.pt")))
         for old in snaps[:-self.cfg["keep_snapshots"]] if self.cfg["keep_snapshots"] else []:
             os.remove(old)
@@ -231,7 +259,22 @@ class GATTrainer:
         cfg = self.cfg
         stem = os.path.splitext(os.path.basename(cfg["data"]))[0]
         name = cfg["name"] or f"gat-{self.G_kwargs.get('size') or 'custom'}-{stem}"
-        self.run_dir = next_run_dir(cfg["run_dir"], name)
+        self.run_dir = self._resume_run_dir or next_run_dir(cfg["run_dir"], name)
+        with ConsoleLog(self.run_dir, preamble=self._preamble):
+            if self._resume_run_dir:
+                print(f"Continuing run {self.run_dir} from {self.cur_nimg / 1000:.1f} kimg")
+            try:
+                return self._run()
+            except KeyboardInterrupt:
+                print("\nInterrupted -> saving checkpoints/latest.pt ...", flush=True)
+                self._snapshot(latest_only=True)
+                print(f"Saved at {self.cur_nimg / 1000:.1f} kimg. Resume with:\n"
+                      f"  python -m ganplay train --config <same config> resume=auto   "
+                      f"(or resume={os.path.join(self.run_dir, 'checkpoints', 'latest.pt')})")
+                return self.run_dir
+
+    def _run(self):
+        cfg = self.cfg
         with open(os.path.join(self.run_dir, "config.yaml"), "w") as f:
             yaml.safe_dump(dict(cfg, resolved=dict(lr_g=self.lr_g, lr_d=self.lr_d, G_kwargs=self.G_kwargs,
                                                    D_kwargs=self.D_kwargs, dataset=self.dataset.describe())),
@@ -272,9 +315,11 @@ class GATTrainer:
 
         total = int(cfg["kimg"] * 1000)
         stats_acc: dict[str, list] = {}
-        t_last, nimg_last = time.time(), 0
-        nxt = dict(log=cfg["log_every_kimg"] * 1000, sample=cfg["sample_every_kimg"] * 1000,
-                   snap=cfg["snapshot_every_kimg"] * 1000, fid=(cfg["fid"]["every_kimg"] or 1e12) * 1000)
+        t_last, nimg_last = time.time(), self.cur_nimg
+        s0 = self.cur_nimg
+        nxt = dict(log=s0 + cfg["log_every_kimg"] * 1000, sample=s0 + cfg["sample_every_kimg"] * 1000,
+                   snap=s0 + cfg["snapshot_every_kimg"] * 1000, fid=s0 + (cfg["fid"]["every_kimg"] or 1e12) * 1000,
+                   latest=s0 + cfg["latest_every_kimg"] * 1000)
         clip_d = [p for p in self.D.parameters() if p.requires_grad]
         clip_g = [p for p in self.G.parameters() if p.requires_grad]
         while self.cur_nimg < total:
@@ -329,7 +374,11 @@ class GATTrainer:
                 self._samples(os.path.join(self.run_dir, "samples", f"fakes{self.cur_nimg // 1000:06d}.png"))
             if self.cur_nimg >= nxt["snap"] or done:
                 nxt["snap"] += cfg["snapshot_every_kimg"] * 1000
+                nxt["latest"] = self.cur_nimg + cfg["latest_every_kimg"] * 1000
                 print(f"  snapshot -> {self._snapshot()}")
+            elif cfg["latest_every_kimg"] and self.cur_nimg >= nxt["latest"]:
+                nxt["latest"] += cfg["latest_every_kimg"] * 1000
+                self._snapshot(latest_only=True)
             if self.cur_nimg >= nxt["fid"] or (done and cfg["fid"]["every_kimg"]):
                 nxt["fid"] += cfg["fid"]["every_kimg"] * 1000
                 fid = self._fid()

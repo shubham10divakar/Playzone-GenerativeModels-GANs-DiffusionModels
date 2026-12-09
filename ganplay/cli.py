@@ -135,6 +135,9 @@ def cmd_train(a):
             sys.exit(f"override must look like key=value, got '{ov}'")
         k, v = ov.split("=", 1)
         _set(cfg, k, yaml.safe_load(v))
+    if cfg.get("resume") == "auto":  # newest latest.pt of a run with this config's name
+        from .training.runlog import find_latest
+        cfg["resume"] = find_latest(cfg.get("run_dir", "runs"), cfg.get("name"))
     if cfg.get("family") == "gat" or (cfg.get("resume") and _is_gat(cfg["resume"])):
         from .training.gat_trainer import train as gtrain
         if cfg.get("resume"):

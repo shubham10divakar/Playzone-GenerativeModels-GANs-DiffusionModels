@@ -23,6 +23,7 @@ from ..data import ImageDataset
 from ..data.augment import Augment
 from ..models import build, preset
 from ..utils import count_params, next_run_dir, save_grid, set_seed
+from .runlog import ConsoleLog, EarlyCapture, run_dir_of
 from .losses import build_loss
 from .transfer import apply_freezing, make_conditional
 
@@ -31,6 +32,7 @@ DEFAULTS = dict(
     family="stylegan2",          # stylegan2 | r3gan  (ignored when resuming: taken from checkpoint)
     preset="auto",               # see ganplay.models.preset
     resume=None,                 # .pt (native) or .pkl (NVIDIA / R3GAN official) to fine-tune from
+    resume_state=True,           # resuming a ganplay run checkpoint: also restore kimg counter, ADA p, optimizers
     data=None,                   # folder or .zip (see `ganplay prepare`)
     resolution=None,             # default: dataset resolution (or checkpoint resolution when resuming)
     use_labels=True,
@@ -57,6 +59,7 @@ DEFAULTS = dict(
     run_dir="runs",
     log_every_kimg=1,
     sample_every_kimg=10,
+    latest_every_kimg=10,        # refresh checkpoints/latest.pt this often (cheap insurance for resume)
     snapshot_every_kimg=50,
     keep_snapshots=3,
     grid_size=16,
@@ -81,6 +84,13 @@ def _infinite(loader):
 
 class Trainer:
     def __init__(self, cfg: dict):
+        self._early = EarlyCapture()
+        try:
+            self._init(cfg)
+        finally:
+            self._preamble = self._early.stop()
+
+    def _init(self, cfg: dict):
         self.cfg = cfg = merge(DEFAULTS, cfg)
         if not cfg["data"]:
             raise ValueError("config needs `data:` (a folder or .zip of images)")
@@ -92,9 +102,15 @@ class Trainer:
 
         # ---- networks ------------------------------------------------------
         self.cur_nimg = 0
+        self._resume_extra = {}
+        self._resume_run_dir = None
         if cfg["resume"]:
             print(f"Loading {cfg['resume']} ...")
             L = checkpoint.load(cfg["resume"], device="cpu")
+            if cfg["resume_state"] and (L.extra.get("opt_G") is not None or run_dir_of(cfg["resume"])):
+                self._resume_extra = L.extra
+                self.cur_nimg = L.cur_nimg
+                self._resume_run_dir = run_dir_of(cfg["resume"])
             self.family, self.G_kwargs, self.D_kwargs = L.family, L.G_kwargs, L.D_kwargs
             self.G, self.G_ema = L.G, L.G_ema
             if L.D is None:
@@ -162,6 +178,17 @@ class Trainer:
             d_lr, d_betas = self.lr_d * ratio, (betas[0] ** ratio, betas[1] ** ratio)
         self.opt_D = torch.optim.Adam([p for p in self.D.parameters() if p.requires_grad], lr=d_lr, betas=d_betas,
                                       eps=1e-8)
+        if self._resume_extra:  # continue an interrupted run where it stopped
+            ex = self._resume_extra
+            try:
+                if "opt_G" not in self._resume_extra:
+                    raise KeyError("checkpoint predates optimizer saving")
+                self.opt_G.load_state_dict(ex["opt_G"])
+                self.opt_D.load_state_dict(ex["opt_D"])
+            except (ValueError, KeyError) as e:
+                print(f"  optimizer state not restored ({e}); fresh Adam moments")
+            self.augment.p = float(ex.get("augment_p", self.augment.p))
+            print(f"  resumed run state: {self.cur_nimg / 1000:.1f} kimg, ADA p={self.augment.p:.3f}")
 
     # ------------------------------------------------------------------------
     def _batch(self, it):
@@ -188,13 +215,16 @@ class Trainer:
             imgs.append(self.G_ema(z, c, noise_mode="const") if self.family == "stylegan2" else self.G_ema(z, c))
         save_grid(torch.cat(imgs), path)
 
-    def _snapshot(self):
+    def _snapshot(self, latest_only=False):
         ck_dir = os.path.join(self.run_dir, "checkpoints")
         path = os.path.join(ck_dir, f"snapshot-{self.cur_nimg // 1000:06d}.pt")
-        checkpoint.save(path, self.family, self.G, self.D, self.G_ema, self.G_kwargs, self.D_kwargs,
-                        cur_nimg=self.cur_nimg, config=self.cfg, extra=dict(augment_p=self.augment.p))
-        checkpoint.save(os.path.join(ck_dir, "latest.pt"), self.family, self.G, self.D, self.G_ema, self.G_kwargs,
-                        self.D_kwargs, cur_nimg=self.cur_nimg, config=self.cfg, extra=dict(augment_p=self.augment.p))
+        extra = dict(augment_p=self.augment.p, opt_G=self.opt_G.state_dict(), opt_D=self.opt_D.state_dict())
+        latest = os.path.join(ck_dir, "latest.pt")
+        for p in ([latest] if latest_only else [path, latest]):
+            checkpoint.save(p, self.family, self.G, self.D, self.G_ema, self.G_kwargs, self.D_kwargs,
+                            cur_nimg=self.cur_nimg, config=self.cfg, extra=extra)
+        if latest_only:
+            return latest
         snaps = sorted(glob.glob(os.path.join(ck_dir, "snapshot-*.pt")))
         for old in snaps[:-self.cfg["keep_snapshots"]] if self.cfg["keep_snapshots"] else []:
             os.remove(old)
@@ -210,7 +240,22 @@ class Trainer:
         cfg = self.cfg
         data_stem = os.path.splitext(os.path.basename(os.path.normpath(cfg["data"])))[0]
         name = cfg["name"] or f"{self.family}-{data_stem}"
-        self.run_dir = next_run_dir(cfg["run_dir"], name)
+        self.run_dir = self._resume_run_dir or next_run_dir(cfg["run_dir"], name)
+        with ConsoleLog(self.run_dir, preamble=self._preamble):
+            if self._resume_run_dir:
+                print(f"Continuing run {self.run_dir} from {self.cur_nimg / 1000:.1f} kimg")
+            try:
+                return self._run()
+            except KeyboardInterrupt:
+                print("\nInterrupted -> saving checkpoints/latest.pt ...", flush=True)
+                self._snapshot(latest_only=True)
+                print(f"Saved at {self.cur_nimg / 1000:.1f} kimg. Resume with:\n"
+                      f"  python -m ganplay train --config <same config> resume=auto   "
+                      f"(or resume={os.path.join(self.run_dir, 'checkpoints', 'latest.pt')})")
+                return self.run_dir
+
+    def _run(self):
+        cfg = self.cfg
         with open(os.path.join(self.run_dir, "config.yaml"), "w") as f:
             yaml.safe_dump(dict(cfg, resolved=dict(family=self.family, resolution=self.res, lr_g=self.lr_g,
                                                    lr_d=self.lr_d, gamma=self.gamma, ema_kimg=self.ema_kimg,
@@ -254,11 +299,13 @@ class Trainer:
         step = 0
         stats_acc: dict[str, list] = {}
         t_last, nimg_last = time.time(), 0
-        next_log = next_sample = next_snap = next_fid = 0
+        next_log = next_sample = next_snap = next_fid = self.cur_nimg
+        nimg_last = self.cur_nimg
         next_log += cfg["log_every_kimg"] * 1000
         next_sample += cfg["sample_every_kimg"] * 1000
         next_snap += cfg["snapshot_every_kimg"] * 1000
         next_fid += (cfg["fid"]["every_kimg"] or 1e12) * 1000
+        next_latest = self.cur_nimg + cfg["latest_every_kimg"] * 1000
         rt = None
 
         while self.cur_nimg < total:
@@ -316,7 +363,11 @@ class Trainer:
                 self._samples(os.path.join(self.run_dir, "samples", f"fakes{self.cur_nimg // 1000:06d}.png"))
             if self.cur_nimg >= next_snap or done:
                 next_snap += cfg["snapshot_every_kimg"] * 1000
+                next_latest = self.cur_nimg + cfg["latest_every_kimg"] * 1000
                 print(f"  snapshot -> {self._snapshot()}")
+            elif cfg["latest_every_kimg"] and self.cur_nimg >= next_latest:
+                next_latest += cfg["latest_every_kimg"] * 1000
+                self._snapshot(latest_only=True)
             if self.cur_nimg >= next_fid or (done and cfg["fid"]["every_kimg"]):
                 next_fid += cfg["fid"]["every_kimg"] * 1000
                 fid = self._fid()
