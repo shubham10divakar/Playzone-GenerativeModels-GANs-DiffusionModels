@@ -136,8 +136,11 @@ def load(path, device="cpu") -> Loaded:
     """Load any supported checkpoint (native .pt or NVIDIA/R3GAN .pkl) into ganplay modules."""
     if path.endswith(".pkl"):
         return _load_pkl(path, device)
+    # Memory-map only huge files (e.g. the 15 GB official GAT checkpoint). On Windows a mapped file can't be
+    # overwritten while any tensor still references it, which would break saving latest.pt after a resume.
+    big = os.path.getsize(path) > 4 * 2 ** 30
     try:
-        ckpt = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+        ckpt = torch.load(path, map_location="cpu", weights_only=True, mmap=big)
     except RuntimeError:  # legacy (non-zip) torch files can't be memory-mapped
         ckpt = torch.load(path, map_location="cpu", weights_only=True)
     from .models import gat

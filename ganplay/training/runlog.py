@@ -79,11 +79,52 @@ def run_dir_of(ckpt_path: str | None):
     return None
 
 
-def find_latest(run_root: str, name: str | None = None) -> str:
-    """`resume: auto` -> newest runs/*[-name]/checkpoints/latest.pt."""
+def find_latest(run_root: str, name: str | None = None) -> str | None:
+    """Newest runs/<NNNNN>-<name>/checkpoints/latest.pt, or None."""
     pat = os.path.join(run_root, f"*-{name}" if name else "*", "checkpoints", "latest.pt")
     cands = sorted(glob.glob(pat), key=os.path.getmtime)
-    if not cands:
-        raise FileNotFoundError(f"resume=auto: no {pat}")
-    print(f"resume=auto -> {cands[-1]}")
-    return cands[-1]
+    return cands[-1] if cands else None
+
+
+def default_run_name(cfg: dict) -> str | None:
+    """The run name the trainers would pick (needed to find previous runs when the config has no `name`)."""
+    if cfg.get("name"):
+        return cfg["name"]
+    data = cfg.get("data")
+    if not data:
+        return None
+    if cfg.get("family") == "gat":
+        size = str(cfg.get("size", "S/2")).split("/")[0].upper()
+        return f"gat-{size}-{os.path.splitext(os.path.basename(data))[0]}"
+    return None  # pixel GANs name runs after the checkpoint family; give `name:` to auto-resume them
+
+
+def auto_resume(cfg: dict, file_resume) -> dict:
+    """Default behaviour of `train`: continue the newest run of this config if there is one, else start fresh.
+
+    file_resume: the `resume:` value from the YAML (pretrained source), used when there is no previous run.
+    Explicit `resume=<path>` on the command line disables this; so does `auto_resume=false`.
+    """
+    import torch
+    explicit = cfg.get("resume") not in (None, "auto", file_resume)
+    wanted = cfg.pop("auto_resume", True) or cfg.get("resume") == "auto"
+    if explicit or not wanted:
+        if cfg.get("resume") == "auto":
+            cfg["resume"] = file_resume
+        return cfg
+    name = default_run_name(cfg)
+    found = find_latest(cfg.get("run_dir", "runs"), name) if name else None
+    if found:
+        ck = torch.load(found, map_location="meta", weights_only=True, mmap=True)
+        done = ck.get("cur_nimg", 0) / 1000
+        target = float(cfg.get("kimg", 0) or 0)
+        if target and done >= target:
+            raise SystemExit(f"Run {os.path.dirname(os.path.dirname(found))} already finished ({done:.0f} kimg >= "
+                             f"kimg={target:g}). Raise kimg to extend it, or pass auto_resume=false for a new run.")
+        print(f"auto-resume: continuing {found} ({done:.1f} kimg done)")
+        cfg["resume"] = found
+    else:
+        cfg["resume"] = file_resume
+        print(f"auto-resume: no previous '{name or '?'}' run -> starting fresh"
+              + (f" from {file_resume}" if file_resume else " (from scratch)"))
+    return cfg

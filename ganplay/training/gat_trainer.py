@@ -268,9 +268,8 @@ class GATTrainer:
             except KeyboardInterrupt:
                 print("\nInterrupted -> saving checkpoints/latest.pt ...", flush=True)
                 self._snapshot(latest_only=True)
-                print(f"Saved at {self.cur_nimg / 1000:.1f} kimg. Resume with:\n"
-                      f"  python -m ganplay train --config <same config> resume=auto   "
-                      f"(or resume={os.path.join(self.run_dir, 'checkpoints', 'latest.pt')})")
+                print(f"Saved at {self.cur_nimg / 1000:.1f} kimg. Run the same command again to continue "
+                      f"(auto-resume), or pass resume={os.path.join(self.run_dir, 'checkpoints', 'latest.pt')}")
                 return self.run_dir
 
     def _run(self):
